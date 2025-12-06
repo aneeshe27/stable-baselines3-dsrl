@@ -161,8 +161,15 @@ class DSRL(OffPolicyAlgorithm):
 		self.actor_gradient_steps = actor_gradient_steps
 		
 		self.diffusion_policy = diffusion_policy
-		self.diffusion_act_chunk = diffusion_act_dim[0]
-		self.diffusion_act_dim = diffusion_act_dim[1]
+		# diffusion_act_dim may be None when loading a model with _init_setup_model=False;
+		# in that case, these attributes will be overwritten later by BaseAlgorithm.load()
+		# via `model.__dict__.update(data)`, so we only index into it when it is provided.
+		if diffusion_act_dim is not None:
+			self.diffusion_act_chunk = diffusion_act_dim[0]
+			self.diffusion_act_dim = diffusion_act_dim[1]
+		else:
+			self.diffusion_act_chunk = None
+			self.diffusion_act_dim = None
 		self.noise_critic_grad_steps = noise_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
 
@@ -443,8 +450,20 @@ class DSRL(OffPolicyAlgorithm):
 			action = buffer_action
 		action = th.as_tensor(action, device=self.device, dtype=th.float32)
 		obs = th.as_tensor(self._last_obs, device=self.device, dtype=th.float32)
-		action = self.diffusion_policy(obs, action.reshape(-1, self.diffusion_act_chunk, self.diffusion_act_dim), return_numpy=False)
-		action = action.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim)
+		# Handle legacy checkpoints where diffusion_act_dim may be stored as a tuple
+		diff_chunk = self.diffusion_act_chunk
+		diff_dim = self.diffusion_act_dim
+		if isinstance(diff_dim, (tuple, list)):
+			# Saved value is (act_steps, action_dim)
+			diff_chunk, diff_dim = diff_dim
+			self.diffusion_act_chunk = diff_chunk
+			self.diffusion_act_dim = diff_dim
+		action = self.diffusion_policy(
+			obs,
+			action.reshape(-1, diff_chunk, diff_dim),
+			return_numpy=False,
+		)
+		action = action.reshape(-1, diff_chunk * diff_dim)
 		action = action.cpu().numpy()
 		buffer_action = action
 		return action, buffer_action
@@ -468,7 +487,18 @@ class DSRL(OffPolicyAlgorithm):
 			action = buffer_action
 		action = th.as_tensor(action, device=self.device, dtype=th.float32)
 		obs = th.as_tensor(observation, device=self.device, dtype=th.float32)
-		action = self.diffusion_policy(obs, action.reshape(-1, self.diffusion_act_chunk, self.diffusion_act_dim), return_numpy=False)
-		action = action.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim)
+		# Handle legacy checkpoints where diffusion_act_dim may be stored as a tuple
+		diff_chunk = self.diffusion_act_chunk
+		diff_dim = self.diffusion_act_dim
+		if isinstance(diff_dim, (tuple, list)):
+			diff_chunk, diff_dim = diff_dim
+			self.diffusion_act_chunk = diff_chunk
+			self.diffusion_act_dim = diff_dim
+		action = self.diffusion_policy(
+			obs,
+			action.reshape(-1, diff_chunk, diff_dim),
+			return_numpy=False,
+		)
+		action = action.reshape(-1, diff_chunk * diff_dim)
 		action = action.cpu().numpy()
 		return action, predict_second_return
