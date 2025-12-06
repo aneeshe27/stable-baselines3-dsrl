@@ -170,6 +170,13 @@ class DSRL(OffPolicyAlgorithm):
 		else:
 			self.diffusion_act_chunk = None
 			self.diffusion_act_dim = None
+		# base observation dimension expected by the diffusion policy.
+		# if the env observation later includes additional features (e.g., preferences),
+		# we still feed only the first base_obs_dim entries into the diffusion model.
+		if self.diffusion_policy is not None and hasattr(self.diffusion_policy, "obs_dim"):
+			self.base_obs_dim = int(getattr(self.diffusion_policy, "obs_dim"))
+		else:
+			self.base_obs_dim = int(np.prod(self.observation_space.shape))
 		self.noise_critic_grad_steps = noise_critic_grad_steps
 		self.critic_backup_combine_type = critic_backup_combine_type
 
@@ -281,7 +288,11 @@ class DSRL(OffPolicyAlgorithm):
 				# Select action according to policy
 				next_actions, next_log_prob = self.actor.action_log_prob(replay_data.next_observations)
 				next_actions = th.tensor(self.policy.unscale_action(next_actions.cpu().numpy())).to(self.device)
-				next_actions = self.diffusion_policy(replay_data.next_observations, next_actions.reshape(-1, self.diffusion_act_chunk, self.diffusion_act_dim), return_numpy=False)
+				next_actions = self.diffusion_policy(
+					replay_data.next_observations[..., : self.base_obs_dim],
+					next_actions.reshape(-1, self.diffusion_act_chunk, self.diffusion_act_dim),
+					return_numpy=False,
+				)
 				next_actions = next_actions.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim)
 				# Compute the next Q values: min over all critics targets
 				next_q_values = th.cat(self.critic_target(replay_data.next_observations, next_actions), dim=1)
@@ -356,7 +367,11 @@ class DSRL(OffPolicyAlgorithm):
 	def update_noise_critic(self, replay_data):
 		with th.no_grad():
 			noise_actions = th.randn(replay_data.actions.shape[0], self.diffusion_act_chunk, self.diffusion_act_dim).to(self.device)
-			diffused_actions = self.diffusion_policy(replay_data.observations, noise_actions, return_numpy=False)
+			diffused_actions = self.diffusion_policy(
+				replay_data.observations[..., : self.base_obs_dim],
+				noise_actions,
+				return_numpy=False,
+			)
 			diffused_actions = diffused_actions.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim)
 			current_q_values = self.critic(replay_data.observations, diffused_actions)
 		noise_actions = noise_actions.reshape(-1, self.diffusion_act_chunk * self.diffusion_act_dim).detach().cpu().numpy()
@@ -459,7 +474,7 @@ class DSRL(OffPolicyAlgorithm):
 			self.diffusion_act_chunk = diff_chunk
 			self.diffusion_act_dim = diff_dim
 		action = self.diffusion_policy(
-			obs,
+			obs[..., : self.base_obs_dim],
 			action.reshape(-1, diff_chunk, diff_dim),
 			return_numpy=False,
 		)
@@ -495,7 +510,7 @@ class DSRL(OffPolicyAlgorithm):
 			self.diffusion_act_chunk = diff_chunk
 			self.diffusion_act_dim = diff_dim
 		action = self.diffusion_policy(
-			obs,
+			obs[..., : self.base_obs_dim],
 			action.reshape(-1, diff_chunk, diff_dim),
 			return_numpy=False,
 		)
